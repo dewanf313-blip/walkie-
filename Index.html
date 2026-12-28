@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Walkie Talkie</title>
+<style>
+  body { font-family: sans-serif; text-align: center; padding: 40px 16px; background: #0f172a; color: #fff; }
+  #talk { width: 200px; height: 200px; border-radius: 50%; border: none; font-size: 28px; background: #2563eb; color: #fff; }
+  #talk.on { background: #dc2626; }
+  #status { margin-top: 24px; opacity: .8; }
+</style>
+</head>
+<body>
+<h1>Walkie Talkie</h1>
+<button id="talk">Talk</button>
+<p id="status">Connecting...</p>
+
+<script>
+const RATE = 16000;
+const status = document.getElementById("status");
+const btn = document.getElementById("talk");
+const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host);
+ws.binaryType = "arraybuffer";
+let ctx, talking = false, nextTime = 0;
+
+ws.onopen = () => status.textContent = "Connected";
+ws.onclose = () => status.textContent = "Disconnected";
+
+async function setup() {
+  if (ctx) return;
+  ctx = new AudioContext({ sampleRate: RATE });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(2048, 1, 1);
+  proc.onaudioprocess = (e) => {
+    if (!talking || ws.readyState !== 1) return;
+    ws.send(new Float32Array(e.inputBuffer.getChannelData(0)).buffer);
+  };
+  src.connect(proc);
+  proc.connect(ctx.destination);
+}
+
+ws.onmessage = (e) => {
+  if (!ctx) return;
+  const data = new Float32Array(e.data);
+  const buf = ctx.createBuffer(1, data.length, RATE);
+  buf.copyToChannel(data, 0);
+  const s = ctx.createBufferSource();
+  s.buffer = buf;
+  s.connect(ctx.destination);
+  nextTime = Math.max(nextTime, ctx.currentTime);
+  s.start(nextTime);
+  nextTime += buf.duration;
+};
+
+btn.addEventListener("pointerdown", async () => {
+  await setup();
+  await ctx.resume();
+  talking = true;
+  btn.classList.add("on");
+  status.textContent = "Talking...";
+});
+function stop() {
+  talking = false;
+  btn.classList.remove("on");
+  status.textContent = "Connected";
+}
+btn.addEventListener("pointerup", stop);
+btn.addEventListener("pointerleave", stop);
+</script>
+</body>
+</html>
